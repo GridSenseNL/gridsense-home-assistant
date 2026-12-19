@@ -8,4 +8,4 @@ DEFAULT_SCAN_INTERVAL = 30
 
 CONF_HOST = "host"
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]

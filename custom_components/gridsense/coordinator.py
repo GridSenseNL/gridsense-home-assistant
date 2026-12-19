@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
 import logging
+from datetime import timedelta
 from typing import Any
 
 from aiohttp import ClientError, ClientSession
-import async_timeout
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import CONF_HOST, DEFAULT_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .devices import GridSenseDevice, index_devices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,11 +25,11 @@ async def async_fetch_devices(
     """Fetch device data from the GridSense Gateway."""
     url = f"http://{host}:{DEFAULT_PORT}/api/v1/devices"
     try:
-        async with async_timeout.timeout(timeout):
+        async with asyncio.timeout(timeout):
             response = await session.get(url)
             response.raise_for_status()
             payload = await response.json()
-    except asyncio.TimeoutError as err:
+    except TimeoutError as err:
         raise UpdateFailed(f"GridSense Gateway at {host} timed out") from err
     except ClientError as err:
         raise UpdateFailed(f"Error communicating with GridSense Gateway at {host}") from err
@@ -41,24 +42,27 @@ async def async_fetch_devices(
     return _sanitize_payload(payload)
 
 
-class GridSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+class GridSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, GridSenseDevice]]):
     """Coordinator to poll GridSense Gateway state."""
 
-    def __init__(self, hass: HomeAssistant, host: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the coordinator."""
-        self.host = host
+        self.host = entry.data[CONF_HOST]
+        self._entry_id = entry.entry_id
         self._session = async_get_clientsession(hass)
 
         super().__init__(
             hass,
             _LOGGER,
-            name=f"{DOMAIN} ({host})",
+            name=f"{DOMAIN} ({self.host})",
+            config_entry=entry,
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
         )
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _async_update_data(self) -> dict[str, GridSenseDevice]:
         """Fetch data from the API endpoint."""
-        return await async_fetch_devices(self._session, self.host)
+        payload = await async_fetch_devices(self._session, self.host)
+        return index_devices(payload, self._entry_id)
 
 
 def _sanitize_payload(value: Any) -> Any:

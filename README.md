@@ -5,7 +5,25 @@ A Home Assistant custom integration to integrate GridSense local energy sensors.
 ## Features
 - Local polling of GridSense sensors
 - Config flow (UI setup)
-- Multiple sensors exposed to Home Assistant
+- Automatic discovery of devices and readings as the gateway reports them
+
+## Supported devices
+
+The integration reads `/api/v1/devices` every 30 seconds. Available readings depend on the gateway firmware and the connected hardware. All entities are read-only.
+
+| Device | Readings |
+| --- | --- |
+| Inverter | AC, DC and PV power, injected energy and heatsink temperature |
+| Battery and separate battery management system (BMS) | Power, state of energy, available energy, charging and discharging totals, and BMS health and temperature |
+| Attached and standalone energy meters | Power and import/export totals, including consumption and production meters |
+| EV charger | Power, charged energy, vehicle connection and per-connector status and charging activity |
+| Relay | On/off state for each channel |
+| Boiler | Power, temperatures, mode and relay state |
+| Water meter | Flow in L/min and total volume in m³ |
+| UPS | Battery state, runtime, load, power and electrical measurements |
+| SG Ready controller | Mode, requested heat pump state and grid power |
+
+For the Energy dashboard, use one source for each total. A charger and its connectors, or a battery and its BMS, can report the same energy.
 
 ## Prerequisites
 - Home Assistant core (recommended minimum): 2025.3.0
