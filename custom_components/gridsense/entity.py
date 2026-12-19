@@ -30,9 +30,13 @@ class GridSenseEntity(CoordinatorEntity[GridSenseDataUpdateCoordinator]):
         device = coordinator.data[device_id]
         self._device_id = device_id
         self.entity_description = description
-        self._attr_device_info = device.info
         self._attr_unique_id = f"{device_id}_{description.key}"
         self._attr_name = f"{device.name_prefix}{description.name}"
+
+    @property
+    def device_info(self) -> dr.DeviceInfo | None:
+        device = self.coordinator.data.get(self._device_id)
+        return device.info if device else None
 
     @property
     def available(self) -> bool:
@@ -55,7 +59,7 @@ def async_setup_entities(
     """Discover devices and optional readings as the gateway starts reporting them."""
     coordinator: GridSenseDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
     known: set[tuple[str, str]] = set()
-    parents: dict[str, str | None] = {}
+    registered: dict[str, tuple[str | None, dr.DeviceInfo]] = {}
 
     def register(info: dr.DeviceInfo) -> dr.DeviceEntry:
         registry = dr.async_get(hass)
@@ -70,22 +74,27 @@ def async_setup_entities(
         entities = []
         for device_id, device in coordinator.data.items():
             new = [desc for desc in descriptions(device) if (device_id, desc.key) not in known]
-            # A meter can report before its inverter. Reconcile the link even
-            # when all its entities have already been added on a previous poll.
-            link_changed = (
-                device_id in parents and device.parent and parents[device_id] != device.parent
-            )
-            if not new and not link_changed:
+            previous = registered.get(device_id)
+            if not previous and not new:
                 continue
+            if previous:
+                parent_id, info = previous
+                # Meters can report before their inverter. Reconcile late links
+                # and firmware/model changes even when no readings were added.
+                link_changed = device.parent and parent_id != device.parent
+                if not link_changed and _metadata(info) == _metadata(device.info):
+                    device.info = info
+                    if not new:
+                        continue
             if device.parent:
                 parent = register(coordinator.data[device.parent].info)
                 if hasattr(dr.DeviceInfo, "via_device_id"):
                     device.info.via_device_id = parent.id
                 else:
                     device.info["via_device"] = (DOMAIN, device.parent)
-                if link_changed:
-                    register(device.info)
-            parents[device_id] = device.parent
+            if previous and not new:
+                register(device.info)
+            registered[device_id] = (device.parent, device.info)
             for description in new:
                 known.add((device_id, description.key))
                 entities.append(entity_class(coordinator, device_id, description))
@@ -94,3 +103,10 @@ def async_setup_entities(
 
     discover()
     entry.async_on_unload(coordinator.async_add_listener(discover))
+
+
+def _metadata(info: dr.DeviceInfo) -> tuple[str | None, str | None, str | None]:
+    """Compare reported metadata across dict and dataclass versions of DeviceInfo."""
+    if isinstance(info, dict):
+        return info.get("name"), info.get("model"), info.get("sw_version")
+    return info.name, info.model, info.sw_version

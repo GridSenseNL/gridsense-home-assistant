@@ -30,6 +30,49 @@ class DeviceTests(IsolatedAsyncioTestCase):
         for call in self.coordinator.async_add_listener.call_args_list:
             call.args[0]()
 
+    def test_missing_and_duplicate_serials(self):
+        def snapshot(first, second):
+            return index_devices(
+                {
+                    "inverters": {
+                        first: {"manufacturer": "ACME", "portIdentifier": "A", "powerAc": 1},
+                        second: {"manufacturer": "ACME", "portIdentifier": "B", "powerAc": 2},
+                        "duplicate": {"manufacturer": "ACME", "portIdentifier": "A", "powerAc": 3},
+                        "ambiguous": {"manufacturer": "ACME"},
+                    },
+                    "batteries": {first: [{"soe": 40}], second: [{"soe": 60}]},
+                },
+                "gateway",
+            )
+
+        before = snapshot("a", "b")
+        after = snapshot("b", "a")
+        self.assertEqual(len(before), 4)
+        self.assertEqual(before.keys(), after.keys())
+        for devices in (before, after):
+            self.assertEqual(
+                {
+                    device.data["soe"]: devices[device.parent].data["powerAc"]
+                    for device in devices.values()
+                    if device.kind == "battery"
+                },
+                {40: 1, 60: 2},
+            )
+
+    def test_metadata_refresh_without_new_readings(self):
+        ups = {"manufacturer": "ACME", "serialNumber": "1", "batteryCharge": 60, "version": 1}
+        payload = {"upses": {"a": ups}}
+        self.update(payload)
+        entity = self.entities["ups_ACME_1_battery_charge"]
+        ups.update(model="New model", version=2)
+        self.update(payload)
+        self.assertIs(entity.device_info, self.coordinator.data["ups_ACME_1"].info)
+        self.assertEqual(len(self.registry.method_calls), 1)
+        ups["batteryCharge"] = 65
+        self.update(payload)
+        self.assertEqual(entity.native_value, 65)
+        self.assertEqual(len(self.registry.method_calls), 1)
+
     def test_existing_ids_and_independent_meters(self):
         hardware = {"manufacturer": " ACME\x00", "serialNumber": "123"}
         self.update(

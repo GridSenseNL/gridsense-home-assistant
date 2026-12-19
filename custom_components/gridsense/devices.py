@@ -40,6 +40,8 @@ def index_devices(payload: dict[str, Any], entry_id: str) -> dict[str, GridSense
         if not serial:
             return None
         key = f"{kind}_{manufacturer}_{serial}"
+        if key in devices:
+            return None
         model = data.get("model") or model
         name = f"{manufacturer} {model}"
         if kind == "energymeter" and data.get("options"):
@@ -55,17 +57,26 @@ def index_devices(payload: dict[str, Any], entry_id: str) -> dict[str, GridSense
         return key
 
     inverters = payload.get("inverters") or {}
-    parents = {
-        uuid: add("inverter", "Inverter", inverter, fallback_serial="unknown_serial")
-        for uuid, inverter in inverters.items()
-    }
+    parents = {}
+    for uuid, inverter in inverters.items():
+        if not isinstance(inverter, dict):
+            continue
+        # If the serial is missing, use the gateway-local
+        # port in that case, never the transient map key or a shared placeholder.
+        port = inverter.get("portIdentifier")
+        parents[uuid] = add(
+            "inverter",
+            "Inverter",
+            inverter,
+            fallback_serial=f"{entry_id}_port_{port}" if port else None,
+        )
     for collection, kind, model in (
         ("batteries", "battery", "Battery"),
         ("energyMeters", "energymeter", "Energy Meter"),
     ):
         for uuid, group in (payload.get(collection) or {}).items():
             parent = parents.get(uuid)
-            serial = (inverters.get(uuid) or {}).get("serialNumber") or "unknown_serial"
+            serial = (inverters.get(uuid) or {}).get("serialNumber") or parent
             grid_index = 0
             for index, data in enumerate(group or []):
                 if not isinstance(data, dict):
